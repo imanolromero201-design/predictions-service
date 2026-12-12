@@ -1,55 +1,77 @@
 const predictionService = require("../services/prediction.service");
-
-// Comprobar estado básico del servidor (Health)
-function getHealth(req, res) {
-  res.status(200).json({
-    status: "UP"
-  });
-}
-
-// Comprobar si el modelo está cargado y listo (Ready)
-function getReady(req, res) {
-  if (predictionService.isReady()) {
-    return res.status(200).json({
-      status: "READY",
-      modelLoaded: true
-    });
-  }
-
-  return res.status(503).json({
-    status: "NOT_READY",
-    modelLoaded: false
-  });
-}
-
-// Consultar características (ya lo tenías)
+const Prediction = require("../models/prediction.model");
+// Consultar características
 function getFeatures(req, res) {
-  res.json({
-    features: predictionService.getFeatures()
-  });
+    res.json({
+        features: predictionService.getFeatures()
+    });
 }
 
-// Procesar petición de predicción (ya lo tenías)
-async function predict(req, res) {
-  try {
-    const { features } = req.body || {};
-    const prediccion = await predictionService.predict(features);
+function getHealth(req,res){
     res.json({
-      prediction: prediccion
+        status:"ok"
     });
-  } catch (error) {
-    console.error(error);
-    res.status(error.status || 500).json({
-      error: error.status === 400
-        ? error.message
-        : "Error al ejecutar la predicción"
-    });
-  }
+}
+
+function getReady(req,res){
+    if(!predictionService.isModelReady()){
+            return res.status(503).json({ status: "not_ready" });
+    }
+     return res.json({status:"ok"});
+}
+
+// Procesar petición de predicción
+async function predict(req, res) {
+    try {
+        const { features, meta } = req.body || {};
+
+        // NUEVO: comprobar identificador
+        if (!meta || typeof meta.dataId !== "string" ||
+            !meta.dataId.trim()) {
+            return res.status(400).json({
+                error: "Falta meta.dataId"
+            });
+        }
+
+        const inicio = performance.now();
+        const prediccion = await predictionService.predict(features);
+        const latencyMs = performance.now() - inicio;
+
+        const savedPrediction = await Prediction.create({
+            dataId: meta.dataId,
+            features: features,
+            prediction: prediccion,
+            meta: {
+                featureCount: features.length,
+                source: meta.source || "unknown"
+            },
+            latencyMs: latencyMs
+        });
+
+        res.json({
+            predictionId: savedPrediction._id,
+            prediction: prediccion
+        });
+
+    } catch (error) {
+        if (error.status !== 400) {
+            console.error("Error al procesar la predicción", {
+                name: error.name,
+                code: error.code
+            });
+        }
+
+        res.status(error.status || 500).json({
+            error: error.status === 400
+                ? error.message
+                : "Error al ejecutar la predicción"
+        });
+    }
 }
 
 module.exports = {
-  getHealth,
-  getReady,
-  getFeatures,
-  predict
+    getFeatures,
+    getHealth,
+    getReady,
+    predict
 };
